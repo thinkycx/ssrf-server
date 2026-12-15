@@ -1,0 +1,211 @@
+{
+  "last_updated": "2026-12-14T16:24:00",
+  "last_cleanup": "2026-12-14T08:00:00",
+  "total_connections": 12,
+  "connections": [
+    {
+      "id": 1,
+      "timestamp": "2026-12-14T09:37:00",
+      "source_ip": "198.51.100.10",
+      "source_port": 50001,
+      "target_port": 8879,
+      "path": "/",
+      "request_data": "{\"method\": \"GET\", \"path\": \"/\", \"query\": {}, \"body\": \"\"}",
+      "headers": {
+        "Host": "ssrf.example",
+        "User-Agent": "curl/8.5.0",
+        "Accept": "*/*",
+        "X-Forwarded-For": "203.0.113.10",
+        "X-Real-IP": "203.0.113.10"
+      },
+      "user_agent": "curl/8.5.0"
+    },
+    {
+      "id": 2,
+      "timestamp": "2026-12-14T10:14:00",
+      "source_ip": "198.51.100.11",
+      "source_port": 50002,
+      "target_port": 8879,
+      "path": "/t/legacy-sample/probe",
+      "request_data": "{\"method\": \"GET\", \"path\": \"/t/legacy-sample/probe\", \"query\": {}, \"body\": \"\"}",
+      "headers": {
+        "Host": "ssrf.example",
+        "User-Agent": "curl/8.5.0",
+        "Accept": "*/*",
+        "X-Forwarded-For": "203.0.113.11",
+        "X-Real-IP": "203.0.113.11"
+      },
+      "user_agent": "curl/8.5.0"
+    },
+    {
+      "id": 3,
+      "timestamp": "2026-12-14T10:51:00",
+      "source_ip": "198.51.100.12",
+      "source_port": 50003,
+      "target_port": 8879,
+      "path": "/api/v1/users",
+      "request_data": "{\"method\": \"GET\", \"path\": \"/api/v1/users\", \"query\": {\"tag\": [\"legacy-demo\"], \"page\": [\"1\"]}, \"body\": \"\"}",
+      "headers": {
+        "Host": "ssrf.example",
+        "User-Agent": "python-requests/2.32.3",
+        "Accept": "*/*",
+        "X-Forwarded-For": "203.0.113.12",
+        "X-Real-IP": "203.0.113.12"
+      },
+      "user_agent": "python-requests/2.32.3"
+    },
+    {
+      "id": 4,
+      "timestamp": "2026-12-14T11:28:00",
+      "source_ip": "198.51.100.13",
+      "source_port": 50004,
+      "target_port": 8879,
+      "path": "/healthz",
+      "request_data": "{\"method\": \"GET\", \"path\": \"/healthz\", \"query\": {}, \"body\": \"\"}",
+      "headers": {
+        "Host": "ssrf.example",
+        "User-Agent": "Go-http-client/1.1",
+        "Accept": "*/*",
+        "X-Forwarded-For": "203.0.113.13",
+        "X-Real-IP": "203.0.113.13"
+      },
+      "user_agent": "Go-http-client/1.1"
+    },
+    {
+      "id": 5,
+      "timestamp": "2026-12-14T12:05:00",
+      "source_ip": "198.51.100.14",
+      "source_port": 50005,
+      "target_port": 8879,
+      "path": "/login",
+      "request_data": "{\"method\": \"POST\", \"path\": \"/login\", \"query\": {}, \"body\": \"{\\\"username\\\":\\\"demo\\\",\\\"password\\\":\\\"redacted\\\"}\"}",
+      "headers": {
+        "Host": "ssrf.example",
+        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        "Accept": "*/*",
+        "X-Forwarded-For": "203.0.113.14",
+        "X-Real-IP": "203.0.113.14"
+      },
+      "user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    },
+    {
+      "id": 6,
+      "timestamp": "2026-12-14T12:42:00",
+      "source_ip": "198.51.100.15",
+      "source_port": 50006,
+      "target_port": 8879,
+      "path": "/t/legacy-token/token",
+      "request_data": "{\"method\": \"POST\", \"path\": \"/t/legacy-token/token\", \"query\": {\"grant_type\": [\"client_credentials\"]}, \"body\": \"grant_type=client_credentials\"}",
+      "headers": {
+        "Host": "ssrf.example",
+        "User-Agent": "Go-http-client/1.1",
+        "Accept": "*/*",
+        "X-Forwarded-For": "203.0.113.15",
+        "X-Real-IP": "203.0.113.15"
+      },
+      "user_agent": "Go-http-client/1.1"
+    },
+    {
+      "id": 7,
+      "timestamp": "2026-12-14T13:19:00",
+      "source_ip": "198.51.100.16",
+      "source_port": 50007,
+      "target_port": 8879,
+      "path": "/admin",
+      "request_data": "{\"method\": \"GET\", \"path\": \"/admin\", \"query\": {}, \"body\": \"\"}",
+      "headers": {
+        "Host": "ssrf.example",
+        "User-Agent": "curl/8.5.0",
+        "Accept": "*/*",
+        "X-Forwarded-For": "203.0.113.16",
+        "X-Real-IP": "203.0.113.16"
+      },
+      "user_agent": "curl/8.5.0"
+    },
+    {
+      "id": 8,
+      "timestamp": "2026-12-14T13:56:00",
+      "source_ip": "198.51.100.17",
+      "source_port": 50008,
+      "target_port": 8879,
+      "path": "/graphql",
+      "request_data": "{\"method\": \"POST\", \"path\": \"/graphql\", \"query\": {}, \"body\": \"{\\\"query\\\":\\\"{__typename}\\\"}\"}",
+      "headers": {
+        "Host": "ssrf.example",
+        "User-Agent": "python-requests/2.32.3",
+        "Accept": "*/*",
+        "X-Forwarded-For": "203.0.113.17",
+        "X-Real-IP": "203.0.113.17"
+      },
+      "user_agent": "python-requests/2.32.3"
+    },
+    {
+      "id": 9,
+      "timestamp": "2026-12-14T14:33:00",
+      "source_ip": "198.51.100.18",
+      "source_port": 50009,
+      "target_port": 8879,
+      "path": "/t/legacy-sample/probe",
+      "request_data": "{\"method\": \"GET\", \"path\": \"/t/legacy-sample/probe\", \"query\": {}, \"body\": \"\"}",
+      "headers": {
+        "Host": "ssrf.example",
+        "User-Agent": "curl/8.5.0",
+        "Accept": "*/*",
+        "X-Forwarded-For": "203.0.113.18",
+        "X-Real-IP": "203.0.113.18"
+      },
+      "user_agent": "curl/8.5.0"
+    },
+    {
+      "id": 10,
+      "timestamp": "2026-12-14T15:10:00",
+      "source_ip": "198.51.100.19",
+      "source_port": 50010,
+      "target_port": 8879,
+      "path": "/api/v1/status",
+      "request_data": "{\"method\": \"GET\", \"path\": \"/api/v1/status\", \"query\": {\"tag\": [\"legacy-status\"]}, \"body\": \"\"}",
+      "headers": {
+        "Host": "ssrf.example",
+        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        "Accept": "*/*",
+        "X-Forwarded-For": "203.0.113.19",
+        "X-Real-IP": "203.0.113.19"
+      },
+      "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    },
+    {
+      "id": 11,
+      "timestamp": "2026-12-14T15:47:00",
+      "source_ip": "198.51.100.20",
+      "source_port": 50011,
+      "target_port": 8879,
+      "path": "/",
+      "request_data": "{\"method\": \"GET\", \"path\": \"/\", \"query\": {}, \"body\": \"\"}",
+      "headers": {
+        "Host": "ssrf.example",
+        "User-Agent": "curl/8.5.0",
+        "Accept": "*/*",
+        "X-Forwarded-For": "203.0.113.20",
+        "X-Real-IP": "203.0.113.20"
+      },
+      "user_agent": "curl/8.5.0"
+    },
+    {
+      "id": 12,
+      "timestamp": "2026-12-14T16:24:00",
+      "source_ip": "198.51.100.21",
+      "source_port": 50012,
+      "target_port": 8879,
+      "path": "/t/legacy-oauth/authorize",
+      "request_data": "{\"method\": \"GET\", \"path\": \"/t/legacy-oauth/authorize\", \"query\": {\"client_id\": [\"demo-client\"]}, \"body\": \"\"}",
+      "headers": {
+        "Host": "ssrf.example",
+        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        "Accept": "*/*",
+        "X-Forwarded-For": "203.0.113.21",
+        "X-Real-IP": "203.0.113.21"
+      },
+      "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    }
+  ]
+}

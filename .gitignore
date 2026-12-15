@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+*.pyo
+.DS_Store
+.env
+data/ssrf.db
+data/ssrf.db-*
+data/.secret
+data/logs/
+data/*.sqlite
