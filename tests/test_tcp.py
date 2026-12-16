@@ -68,6 +68,14 @@ class TCPCaptureTests(ServerCase):
         self.assertEqual(detail["request"]["transport"], "tcp")
         self.assertEqual(detail["request"]["body"], "/t/tcp-tag/selector?x=1\r\n")
 
+    def test_empty_connection_is_not_recorded(self):
+        _, before = self.app.db.search_requests({"transport": "tcp"}, limit=100)
+        with socket.create_connection(("127.0.0.1", self.tcp_port), timeout=5):
+            pass
+        time.sleep(0.4)
+        _, after = self.app.db.search_requests({"transport": "tcp"}, limit=100)
+        self.assertEqual(after, before)
+
     def test_tcp_query_tag_and_binary_body(self):
         self.send_tcp(b"/plain-selector?tag=tcp-query-tag\r\n")
         request = self.wait_for_record("tcp-query-tag")

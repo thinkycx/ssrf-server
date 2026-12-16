@@ -64,6 +64,10 @@ class TCPCaptureHandler(socketserver.BaseRequestHandler):
                 break
 
         raw = bytes(received)
+        # A bare connect/close (for example a TCP health check) has no payload
+        # and should not create a log entry.
+        if not raw:
+            return
         tag, path, query_string = util.extract_tcp_fields(raw)
         body, body_encoding = util.decode_body(raw, truncated)
         record = {

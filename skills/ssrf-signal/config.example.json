@@ -1,0 +1,9 @@
+{
+  "server": "https://ssrf.example.com",
+  "admin_prefix": "/__ssrf",
+  "token": "ssrf_replace_me",
+  "tcp_host": "",
+  "tcp_port": 8880,
+  "timeout": 15,
+  "insecure": false
+}

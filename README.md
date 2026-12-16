@@ -482,7 +482,13 @@ ssrf-server/
 │   ├── USAGE.md              # 系统使用说明（脱敏版）
 │   └── screenshots/          # 使用合成数据生成的后台截图
 ├── skills/
-│   ├── ssrf-signal/SKILL.md  # 配套 Skill（便于后续合并）
+│   ├── ssrf-signal/
+│   │   ├── SKILL.md          # 配套 Skill（CLI 用法与测试流程）
+│   │   ├── scripts/ssrfctl.py
+│   │   ├── references/PRINCIPLES.md
+│   │   ├── references/CLI.md
+│   │   ├── references/DEMO.md
+│   │   └── config.example.json
 │   └── dist/ssrf-signal.skill# 打包后的 Skill
 ├── tests/
 └── data/
@@ -491,21 +497,46 @@ ssrf-server/
 
 ## 配套 Skill
 
-给 AI Agent 使用的简化 Skill 位于：
+给 AI Agent 使用的 Skill 位于：
 
 ```text
-skills/ssrf-signal/SKILL.md
+skills/ssrf-signal/
 ```
 
-它说明如何用 Token 调用查询 API、按 tag / UA / IP / 时间检索、查看详情、更新研判状态和安全导出。后续可以直接把这个目录合并到其他 Skill 中；打包好的文件在 `skills/dist/ssrf-signal.skill`。
+它包含一个零依赖 CLI `scripts/ssrfctl.py`，用于：
 
-安装到本机 Skill 目录的示例（按实际环境调整）：
+- 生成 HTTP / TCP(gopher) 回调地址
+- 向接收器发送自测探针，可选等待回连或稍后查询
+- 按 tag / UA / IP / CIDR / 时间 / transport / 状态检索
+- 查看请求详情、更新研判、统计和导出
+
+安装到本机 Skill 目录：
 
 ```bash
-cp -R skills/ssrf-signal ~/.agents/skills/ssrf-signal-0.1.0
+cp -R skills/ssrf-signal ~/.agents/skills/ssrf-signal-0.2.0
+cd ~/.agents/skills/ssrf-signal-0.2.0
+cp config.example.json config.json   # 再填入 server/token
+python3 scripts/ssrfctl.py config
 ```
 
-Skill 只使用环境变量 `SSRF_BASE_URL`、`SSRF_ADMIN_PREFIX`、`SSRF_TOKEN`；不会保存管理员密码，也不会主动创建 Token 或删除日志。
+配置文件加载优先级与 bas-hub-cli 风格一致：
+
+```text
+--config
+> SSRF_SIGNAL_CONFIG
+> config.${SSRF_SIGNAL_ENV}.json
+> config.local.json
+> config.json
+> ~/.config/ssrf-signal/config.json
+```
+
+本地安装可同时准备 `config.json`（默认目标）和 `config.dev.json`（本地开发），用 `SSRF_SIGNAL_ENV=dev` 切换。Token 放在本地配置中，不要提交；skill 目录内的配置由独立 `.gitignore` 排除。
+
+完整用法和实际演示见 [CLI 参考](skills/ssrf-signal/references/CLI.md) 与 [使用 Demo](skills/ssrf-signal/references/DEMO.md)；原理/边界见 [PRINCIPLES](skills/ssrf-signal/references/PRINCIPLES.md)。打包好的文件在 `skills/dist/ssrf-signal.skill`。Skill 不使用管理员密码，也不会主动创建 Token 或删除日志。
+
+TAG 是可选的；tag 是相对固定的语义标签，不包含 uuid4；URL 默认包含一个独立的 uuid4 `<url-id>`，也可以自己指定。通常用 `list --tag` 搜索，同时提示查看最近 20 条。`wait` 也不是必须的，发送 payload 后可以过一段时间直接查询日志。
+
+HTTP 域名经过网关、但 TCP 8880 不可通过该域名直达时，在配置中显式设置 `tcp_host`（可选 `tcp_port`），`probe-url --transport tcp` 和 `send-probe --transport tcp` 会使用它。
 
 ## 当前边界
 

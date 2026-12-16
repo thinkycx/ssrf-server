@@ -1,164 +1,117 @@
 ---
 name: ssrf-signal
-description: 查询和研判 SSRF Signal 接收器中的回连日志。用于用户要求查看 SSRF 探测结果、按 tag / UA / IP / 时间 / transport 检索回连、查看请求详情、更新研判状态、统计或导出时。
+description: >
+  SSRF Signal 回连日志平台的使用与测试。通过 ssrfctl CLI 或标准 payload 格式生成 HTTP / TCP(gopher) 回调地址、
+  发送测试 payload（TAG 可选，URL 必选）、按 tag / UA / IP / 时间 / transport 检索日志、查看请求详情、
+  查看统计、更新研判状态和导出。用于用户要求“测试 SSRF”“发送 payload”“看回连日志”
+  “查某个 tag”“生成 callback / gopher 地址”“研判回连记录”或使用 SSRF Signal 环境时。
 ---
 
 # SSRF Signal
 
-SSRF Signal 是一个 SSRF 回连日志接收、检索与研判平台。HTTP 采集端口默认 `8879`，原始 TCP / gopher 采集端口默认 `8880`，后台与查询 API 位于保留前缀 `/__ssrf`。
-
-这个 skill 只做一件事：教 Agent 如何通过 API 查询和研判日志。它不负责部署、恢复管理员密码或修改系统配置。
-
-## 连接配置
-
-从环境变量读取，不要硬编码到命令里：
+先定位 CLI：
 
 ```bash
-export SSRF_BASE_URL="${SSRF_BASE_URL:-http://127.0.0.1:8879}"
-export SSRF_ADMIN_PREFIX="${SSRF_ADMIN_PREFIX:-/__ssrf}"
-export SSRF_TOKEN="${SSRF_TOKEN:-}"
-API="${SSRF_BASE_URL%/}${SSRF_ADMIN_PREFIX}/api/v1"
-HEALTH="${SSRF_BASE_URL%/}${SSRF_ADMIN_PREFIX}/health"
+SKILL_DIR="${CLAUDE_SKILL_DIR:-$HOME/.agents/skills/ssrf-signal-0.2.0}"
+CLI="$SKILL_DIR/scripts/ssrfctl.py"
 ```
 
-鉴权只使用 API Token：
-
-```http
-Authorization: Bearer ssrf_<token>
-```
-
-不要使用管理员密码登录 API，也不要把 Token 放进 URL、提交记录或最终回答。
-
-如果 `SSRF_TOKEN` 为空，向用户说明：请在后台「访问令牌」页面创建一个 Token，并设置 `SSRF_TOKEN`。只需要查询时使用 `read` 范围；需要更新状态/备注时使用 `read + triage`；如果用户已经给了 tag 范围，保持原样，不要尝试绕过。
-
-先检查服务是否可达：
+配置与端点：
 
 ```bash
-curl -sS "${HEALTH}"
+python3 "$CLI" config
+python3 "$CLI" health
 ```
 
-## 核心接口
+`health` 默认同时检查 HTTP 和 TCP 连通性；只检查 HTTP 用 `health --skip-tcp`。TCP 检查是从当前机器到 `tcp_host` 的 connect，失败可能只是当前网络/目标侧不可达，不代表服务必然异常；目标侧可达性需目标侧验证。本地开发用 `SSRF_SIGNAL_ENV=dev` 切换 profile。配置/Token 缺失时让用户在后台「访问令牌」创建，不要使用管理员密码。
 
-| 方法 | 路径 | 用途 |
-| --- | --- | --- |
-| GET | `/requests` | 检索回连日志 |
-| GET | `/requests/{id}` | 查看单条详情 |
-| PATCH | `/requests/{id}` | 更新 `status` / `note` |
-| GET | `/stats` | 统计 |
-| GET | `/requests/export` | CSV / JSON 导出 |
+## 1. 获取探针地址（payload 要求）
 
-这里的 `${API}` 已经包含 `/__ssrf/api/v1`。
+SSRF Signal 是回连接收器，不主动请求目标。**payload 必须是一个 URL（URL 必选）**。URL 默认包含一个 `uuid4` 随机段，也可以自己指定；tag 是相对固定的语义标签，**不包含 uuid4**，且可选。
 
-## 检索日志
+用 `config` / `health` 得到的 `server`、`tcp_host`、`tcp_port` 自己构造：
+
+```text
+HTTP（tag 在路径）:
+  <server>/t/<tag>/<url-id>/<path>
+
+HTTP（tag 在 query）:
+  <server>/<url-id>/<path>?tag=<tag>
+
+HTTP（无 tag）:
+  <server>/<url-id>/<path>
+
+TCP / gopher（带 tag）:
+  gopher://<tcp_host>:<tcp_port>/_/t/<tag>/<url-id>/<path>
+
+TCP / gopher（无 tag）:
+  gopher://<tcp_host>:<tcp_port>/_/<url-id>/<path>
+```
+
+- `<url-id>` 默认是 `uuid4`，也可以由模型自己生成或指定固定值（CLI 用 `--url-id`）。
+- `<tag>` 是相对固定的语义标识，如 `ssrf-target` / `ssrf-selftest` / `ssrf-tcp`；不要包含 `uuid4`。tag 可选；一般用 `list --tag <tag>` 搜索。
+- `<server>` 是站根地址，不含 `/__ssrf`；`<path>` 默认 `/`。
+- `<tcp_host>` 为空时回退到 `server` 的主机名；HTTP 域名经过网关时在配置里设置 `tcp_host`。
+- CLI 的 `probe-url` 只是辅助生成 URL，不发送、不产生记录；AI 可以按上面的模板自行拼接。
+
+发送 payload：
 
 ```bash
-curl -sS -H "Authorization: Bearer ${SSRF_TOKEN}" \
-  "${API}/requests?tag=demo-001&limit=50"
+# 1. 生成固定语义 tag 和带随机 id 的 URL（URL 必须真正发给目标）
+TAG="ssrf-target"
+URL_ID="$(python3 -c 'import uuid; print(uuid.uuid4())')"
+URL="<server>/t/$TAG/$URL_ID/<path>"
+
+# 2. 目标测试：把 $URL 注入授权目标的 SSRF 参数，由目标发出请求
+#    接收器自测：直接请求这个 URL，或让 CLI 发一个探针
+curl -sS "$URL"
+# 或
+python3 "$CLI" send-probe --tag "$TAG"
+
+# 3. 发送之后再查询；不要在生成 URL 后直接 wait
+python3 "$CLI" list --tag "$TAG" --json
 ```
 
-可用过滤条件（AND 组合）：
+`probe-url` / `send-probe` 不指定 `--url-id` 时每次生成不同的 uuid4；指定后可以复用同一个 URL id。`tag` 不随机，URL 的随机性来自 `<url-id>`。
 
-- `tag`：精确匹配请求 tag
-- `ua`：User-Agent 包含字符串
-- `ip`：IP 精确匹配或 CIDR，如 `203.0.113.0/24`
-- `ip_scope`：`client`（默认）/ `remote` / `any`
-- `from` / `to`：ISO-8601 或 epoch 秒/毫秒
-- `method`：HTTP 方法；TCP 记录为 `TCP`
-- `transport`：`http` / `tcp`
-- `status`：`new` / `interesting` / `confirmed` / `false_positive` / `ignored`
-- `path`：路径包含
-- `host`：Host 包含
-- `q`：跨字段关键词
-- `sort`：`newest` / `oldest`
-- `limit`：最大 200，默认 50
-- `offset`：分页偏移
+## 2. 查询日志
 
-优先使用 `tag` 和时间范围缩小结果。列表默认只返回摘要；不要对每条记录都请求详情，只在需要判断时取少量详情。
-
-示例：
+查询时默认同时看两件事：按 tag 查，以及最近 20 条。最近 20 条用于发现无 tag 或其他回连，避免只盯 tag 漏掉结果：
 
 ```bash
-# 最近 TCP/gopher 回连
-curl -sS -H "Authorization: Bearer ${SSRF_TOKEN}" \
-  "${API}/requests?transport=tcp&limit=100"
-
-# 找出来自指定网段、仍未研判的记录
-curl -sS -H "Authorization: Bearer ${SSRF_TOKEN}" \
-  "${API}/requests?ip=203.0.113.0/24&status=new&sort=newest&limit=100"
-
-# 关键字查询
-curl -sS -H "Authorization: Bearer ${SSRF_TOKEN}" \
-  "${API}/requests?q=token&limit=50"
+python3 "$CLI" list --tag "<tag>"
+python3 "$CLI" list --sort newest --limit 20
+# 过滤条件可以组合；--json 给 Agent 解析
+python3 "$CLI" list --ua "<ua>"
+python3 "$CLI" list --ip "<ip-or-cidr>"
+python3 "$CLI" list --from "<time>" --to "<time>"
+python3 "$CLI" list --transport tcp --status <status>
+python3 "$CLI" list --q "<keyword>" --json
+python3 "$CLI" list --from "<time>"                      # 不带 tag 时按时间查
+python3 "$CLI" get <id> --json
 ```
 
-结果结构：
+单条详情：`get <id>`；默认遮罩 Cookie / Authorization / X-API-Key 等敏感头，需要原始头用 `--show-secrets`。
 
-```json
-{
-  "items": [],
-  "total": 0,
-  "limit": 50,
-  "offset": 0,
-  "has_more": false,
-  "sort": "newest"
-}
-```
+完整筛选项、`status` 取值和分页参数见 [CLI.md](references/CLI.md)。
 
-## 查看详情
+## 3. 统计查询
 
 ```bash
-curl -sS -H "Authorization: Bearer ${SSRF_TOKEN}" \
-  "${API}/requests/42"
+python3 "$CLI" stats
+python3 "$CLI" stats --tag "<tag>" --json
+python3 "$CLI" stats --from "<time>" --to "<time>"
 ```
 
-详情包含完整 headers、query、body、`transport`、`body_encoding`、`body_truncated`、tag、研判状态和备注。展示给用户前，默认不要主动展开 Cookie、Authorization、X-API-Key 等敏感值。
+统计包含总数、独立 IP/UA/tag、状态/transport/method 分布和 Top tag/path/IP。筛选项与 `list` 相同。
 
-## 更新研判
+## 4. 其他信息
 
-需要 `triage` 范围。更新前先让用户确认，尤其是批量操作。
-
-```bash
-curl -sS -X PATCH \
-  -H "Authorization: Bearer ${SSRF_TOKEN}" \
-  -H "Content-Type: application/json" \
-  -d '{"status":"confirmed","note":"已复现，需要复核"}' \
-  "${API}/requests/42"
-```
-
-带 tag 范围的 Token 只能更新范围内记录，不能修改 `tag`。
-
-## 统计和导出
-
-```bash
-curl -sS -H "Authorization: Bearer ${SSRF_TOKEN}" "${API}/stats"
-
-curl -sS -H "Authorization: Bearer ${SSRF_TOKEN}" \
-  "${API}/requests/export?format=csv&tag=demo-001"
-```
-
-统计包含请求总数、独立 IP/UA/tag、状态分布、方法/transport 分布、Top tag/UA/path/IP 和时间序列。
-
-## 结果如何汇报
-
-- 先给总数和筛选条件，再给最重要的 3–5 条
-- 每条至少包含：时间、方法/transport、路径、来源 IP、tag、研判状态
-- 区分「已确认」「待研判」等状态，不要把所有记录都当成已确认问题
-- 不要输出完整 Token、Cookie、Authorization 或大量原始 body
-- 如果结果为 0，检查：tag 拼写、时间范围、Token 的 tag 范围、是否启用了 TCP 过滤
-- 如果 API 返回 401/403，向用户说明缺少或失效的 Token / scope / tag 范围，不要尝试用管理员密码绕过
-- 用户只说「看看最近日志」时，默认用 `sort=newest&limit=50` 并先摘要
-
-## 边界和禁止事项
-
-- 不主动调用 `DELETE` 删除记录
-- 不主动吊销 Token，不修改管理员密码或系统运行配置
-- 不创建 Token（Token 由用户在后台创建）
-- 不绕过 Token 的 tag 范围
-- 不把本地或远程真实数据复制到公开仓库、文档或截图
-- 只处理用户明确授权的环境；不要把捕获日志用于未授权测试
-
-## 标签和传输类型
-
-- 请求 tag 从 `?tag=`、`X-SSRF-Tag` / `X-Tag`、`/t/<tag>/...` 提取；TCP 从首行路径/查询提取
-- 响应 JSON 的 `response-marker` 是平台响应契约字段，默认 `ssrf-response-marker`，可在后台配置，不要把它当作某条请求的 tag
-- `transport=tcp` 的记录是原始 TCP / gopher 回调，payload 在 `body`；二进制以 Base64 保存
+- **研判**（需要 `triage` 权限）：`python3 "$CLI" triage <id> --status <status> --note "<note>"`
+- **导出**：`python3 "$CLI" export --tag "<tag>" --format csv --output "<file>"`
+- **接收器自测**：`python3 "$CLI" send-probe --tag "<tag>"`（发送到接收器，不需要目标）
+- **可选等待**：`python3 "$CLI" wait --tag "<tag>" --timeout <seconds>`；只在发送后使用
+- **TCP / gopher**：配置 `tcp_host` / `tcp_port`；临时覆盖用 `--tcp-host <ip>`；TCP 监听只捕获原始载荷，不实现完整 gopher 应答
+- **错误处理**：401/403 表示 Token 缺失、失效、scope 或 tag 范围不足；不要尝试管理员密码
+- **安全边界**：只测试授权目标；不删除记录、不创建/吊销 Token、不修改管理员或系统配置；不输出 Token/Cookie/Authorization
+- **原理/完整参数/实际示例**：[PRINCIPLES.md](references/PRINCIPLES.md)、[CLI.md](references/CLI.md)、[DEMO.md](references/DEMO.md)

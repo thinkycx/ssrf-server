@@ -1,0 +1,5 @@
+# Local credentials / profiles. Never commit these.
+config.json
+config.local.json
+config.*.json
+!config.example.json
