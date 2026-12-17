@@ -2480,12 +2480,30 @@ function switchLogTab(tab) {
  * ------------------------------------------------------------------------- */
 async function saveSettings(form) {
   const formData = new FormData(form);
+  const splitList = (name) => String(formData.get(name) || '')
+    .split(/[\n,]+/)
+    .map((item) => item.trim())
+    .filter(Boolean);
   const payload = {
     response_tag: String(formData.get('response_tag') || '').trim(),
     response_message: String(formData.get('response_message') || '').trim(),
     retention_days: Number(formData.get('retention_days')),
     max_body_bytes: Number(formData.get('max_body_bytes')),
     max_headers_bytes: Number(formData.get('max_headers_bytes')),
+    cors: {
+      enabled: formData.has('cors_enabled'),
+      origin_mode: String(formData.get('cors_origin_mode') || 'wildcard'),
+      allow_origins: splitList('cors_allow_origins'),
+      allow_credentials: formData.has('cors_allow_credentials'),
+      preflight_enabled: formData.has('cors_preflight_enabled'),
+      allow_methods: splitList('cors_allow_methods'),
+      allow_headers: splitList('cors_allow_headers'),
+      expose_headers: splitList('cors_expose_headers'),
+      max_age: Number(formData.get('cors_max_age')),
+      record_preflight: formData.has('cors_record_preflight'),
+      allow_private_network: formData.has('cors_allow_private_network'),
+      echo_request_headers: formData.has('cors_echo_request_headers'),
+    },
   };
   const button = form.querySelector('button[type="submit"]');
   if (button) button.disabled = true;
@@ -2536,6 +2554,10 @@ function renderSystemContent(system, settings) {
   settings = settings || {};
   const defaults = settings.defaults || {};
   const custom = settings.custom || {};
+  const cors = settings.cors || defaults.cors || {};
+  const originMode = cors.origin_mode || 'wildcard';
+  const corsList = (value) => (Array.isArray(value) ? value.join('\n') : '');
+  const corsCsv = (value) => (Array.isArray(value) ? value.join(', ') : '');
   const prefix = config.admin_prefix || '/__ssrf';
   const origin = window.location.origin;
   const apiBase = `${origin}${prefix}/api/v1`;
@@ -2557,6 +2579,7 @@ function renderSystemContent(system, settings) {
     ['日志保留期', `${settings.retention_days} 天${Number(settings.retention_days) === 0 ? '（永久）' : ''}`],
     ['请求体上限', fmtBytes(settings.max_body_bytes)],
     ['请求头上限', fmtBytes(settings.max_headers_bytes)],
+    ['CORS', cors.enabled ? `${originMode}${cors.allow_credentials ? ' + credentials' : ''}` : '关闭'],
     ['可信代理', config.trust_forwarded ? (config.trusted_proxies && config.trusted_proxies.length ? config.trusted_proxies.join(', ') : '所有来源') : '未启用'],
     ['日志级别', config.log_level],
     ['数据目录', config.data_dir],
@@ -2609,6 +2632,70 @@ function renderSystemContent(system, settings) {
             <label for="setting-max-headers-bytes">请求头保存上限（字节）</label>
             <input id="setting-max-headers-bytes" class="input" type="number" name="max_headers_bytes" min="1024" max="10485760" step="1" required value="${attr(settings.max_headers_bytes)}">
             <p class="field-help">默认 <code>${esc(defaults.max_headers_bytes)}</code> 字节 · ${custom.max_headers_bytes ? '当前为后台覆盖值' : '当前使用默认值'}</p>
+          </div>
+        </div>
+        <div class="section-heading" style="margin-top:22px">
+          <span class="kicker">CORS（仅捕获路径）</span>
+          <span class="muted small">管理面 /__ssrf/ 不受此配置影响；预检 OPTIONS 不属于命中证据</span>
+        </div>
+        <div class="settings-grid">
+          <div class="field">
+            <label class="check"><input type="checkbox" name="cors_enabled" ${cors.enabled ? 'checked' : ''}><span>启用捕获路径 CORS</span></label>
+            <p class="field-help">关闭后捕获响应不再带 Access-Control-Allow-Origin；不会影响同源后台、管理 API 或正常 SSRF 回连记录。</p>
+          </div>
+          <div class="field">
+            <label for="setting-cors-origin-mode">Access-Control-Allow-Origin 模式</label>
+            <select id="setting-cors-origin-mode" class="input" name="cors_origin_mode">
+              <option value="wildcard" ${originMode === 'wildcard' ? 'selected' : ''}>固定 *（不支持 Credentials）</option>
+              <option value="echo" ${originMode === 'echo' ? 'selected' : ''}>跟随请求 Origin 回显（任意来源）</option>
+              <option value="allowlist" ${originMode === 'allowlist' ? 'selected' : ''}>仅白名单 Origin（精确回显）</option>
+            </select>
+            <p class="field-help">“跟随请求 Origin”就是回显任意 Origin；用于渗透测试时请确认风险。Credentials 只能配合回显/白名单，不能配合 *。</p>
+          </div>
+          <div class="field">
+            <label for="setting-cors-allow-origins">允许的 Origin（白名单，每行一个）</label>
+            <textarea id="setting-cors-allow-origins" class="textarea mono" name="cors_allow_origins" rows="3" placeholder="https://xm-web.it.test.sankuai.com&#10;https://x.sankuai.com">${esc(corsList(cors.allow_origins))}</textarea>
+            <p class="field-help">仅 allowlist 模式生效；必须精确到 scheme + host + 可选端口，不支持通配符。</p>
+          </div>
+          <div class="field">
+            <label class="check"><input type="checkbox" name="cors_allow_credentials" ${cors.allow_credentials ? 'checked' : ''}><span>允许浏览器凭据（Allow-Credentials）</span></label>
+            <p class="field-help">危险项：开启后允许的来源可携带 ssrf 域名匹配的 Cookie；原平台自己域名的 Cookie 不会被发送。必须使用 echo 或 allowlist，不能使用 *。</p>
+          </div>
+          <div class="field">
+            <label class="check"><input type="checkbox" name="cors_preflight_enabled" ${cors.preflight_enabled ? 'checked' : ''}><span>处理 OPTIONS 预检</span></label>
+            <p class="field-help">开启后返回 Allow-Methods / Allow-Headers；默认关闭可保持当前行为。预检不处理时浏览器会拦截非简单请求。</p>
+          </div>
+          <div class="field">
+            <label class="check"><input type="checkbox" name="cors_record_preflight" ${cors.record_preflight ? 'checked' : ''}><span>把预检 OPTIONS 记为捕获记录</span></label>
+            <p class="field-help">默认关闭：预检只用于 CORS 协商，不作为命中写入日志。开启后 OPTIONS 会出现在命中流里，可按 method=OPTIONS 过滤。</p>
+          </div>
+          <div class="field">
+            <label for="setting-cors-allow-methods">允许的方法（逗号或换行分隔）</label>
+            <input id="setting-cors-allow-methods" class="input mono" name="cors_allow_methods" value="${attr(corsCsv(cors.allow_methods))}">
+            <p class="field-help">预检响应 Access-Control-Allow-Methods；默认 GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS。</p>
+          </div>
+          <div class="field">
+            <label for="setting-cors-allow-headers">允许的请求头（* 表示回显预检请求的列表）</label>
+            <input id="setting-cors-allow-headers" class="input mono" name="cors_allow_headers" value="${attr(corsCsv(cors.allow_headers))}">
+            <p class="field-help">建议保持 *，这样 dx-sso、dx-sign、ck、ai、al、dt、u、uu 等自定义头以及后续新增头都能通过。</p>
+          </div>
+          <div class="field">
+            <label for="setting-cors-expose-headers">暴露响应头</label>
+            <input id="setting-cors-expose-headers" class="input mono" name="cors_expose_headers" value="${attr(corsCsv(cors.expose_headers))}">
+            <p class="field-help">实际捕获响应中 JS 可读取的响应头；默认暴露两个 SSRF 响应契约头。</p>
+          </div>
+          <div class="field">
+            <label for="setting-cors-max-age">预检缓存 Max-Age（秒）</label>
+            <input id="setting-cors-max-age" class="input" type="number" name="cors_max_age" min="0" max="86400" step="1" value="${attr(cors.max_age ?? 600)}">
+            <p class="field-help">浏览器预检缓存时间，0 表示不缓存；最大 86400。</p>
+          </div>
+          <div class="field">
+            <label class="check"><input type="checkbox" name="cors_echo_request_headers" ${cors.echo_request_headers ? 'checked' : ''}><span>捕获响应 JSON 回显完整请求头</span></label>
+            <p class="field-help">关闭后响应 request_info 只保留 method/path/server_port，完整请求头仍只在日志数据库中。开启 Credentials 时建议考虑关闭，避免响应把 Cookie 回传给页面。</p>
+          </div>
+          <div class="field">
+            <label class="check"><input type="checkbox" name="cors_allow_private_network" ${cors.allow_private_network ? 'checked' : ''}><span>允许 Private Network Access</span></label>
+            <p class="field-help">仅在预检带 Access-Control-Request-Private-Network 时返回 Allow-Private-Network；默认关闭，开启会扩大公网页面访问内网接收器的能力。</p>
           </div>
         </div>
         <div class="settings-actions">

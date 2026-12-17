@@ -113,8 +113,9 @@ python3 ssrf_server.py
 | 日志保留天数 | `730` | 捕获日志保留时间，`0` 表示永久保留 |
 | 请求体保存上限 | `65536` 字节 | 超过上限会截断并标记 |
 | 请求头保存上限 | `65536` 字节 | 超过上限会截断并标记 |
+| CORS（仅捕获路径） | `*`、不启用预检 | Access-Control-Allow-Origin 模式、来源白名单、凭据、预检、允许方法/头等 |
 
-- 保存后立即生效；响应 JSON 最前面的两个字段仍保持 `tag`、`message` 顺序
+- 保存后立即生效；响应 JSON 最前面的两个字段仍保持 `response-marker`、`message` 顺序
 - 「恢复默认」会清除所有后台覆盖，回退到环境变量 / 内置默认值
 - 配置保存在 SQLite `settings` 表，重启后仍然有效
 - 修改和恢复默认都会写入审计日志
@@ -134,6 +135,39 @@ SSRF_MAX_HEADERS_BYTES=65536
 优先级：后台设置（DB） > 环境变量 / 内置默认值。后台设置可通过 System 页面清除。
 
 > 开源使用建议：`ssrf-response-marker` 只是通用默认值，请按实际部署环境设置自己的响应标记，不要沿用样例或内部标识。
+
+## CORS（仅捕获路径）
+
+CORS 只作用于非 `/__ssrf/` 的 SSRF 回连捕获路径，不作用于后台、管理 API 或查询 API。配置保存在 SQLite `settings` 表的 `cors` 键中，修改立即生效并写入审计日志。
+
+核心原理：
+
+- 浏览器跨域请求前会先发 `OPTIONS` 预检；预检响应必须带 `Access-Control-Allow-Methods` 和 `Access-Control-Allow-Headers`
+- 非简单请求（POST、PUT、PATCH、DELETE、JSON、自定义头）才会触发预检；简单 GET 不一定触发
+- `Access-Control-Allow-Origin: *` 适用于不携带浏览器凭据的请求
+- 携带 Cookie 的跨域请求必须使用精确 Origin + `Access-Control-Allow-Credentials: true`，不能使用 `*`
+- 是否携带 Cookie 由前端 `fetch` 的 `credentials`/XHR 的 `withCredentials` 决定，服务端 CORS 只能放行或拒绝，不能强制前端带凭据
+- 跨域携带的 Cookie 只匹配接收器域名（可能包含 `.sankuai.com` 等域 Cookie），不会带上原平台的 Cookie
+- 预检 `OPTIONS` 不是真实的命中证据；默认不记录，只有 `cors.record_preflight=true` 时才写入
+
+后台配置项：
+
+- `enabled`：是否给捕获路径加 CORS
+- `origin_mode`：
+  - `wildcard`：固定 `*`，不能配 `allow_credentials`
+  - `echo`：跟随请求 Origin 回显，支持测试/生产多来源
+  - `allowlist`：只允许白名单中的精确 Origin 并回显
+- `allow_origins`：`allowlist` 模式的精确 Origin 白名单
+- `allow_credentials`：允许浏览器凭据；必须配合 `echo` 或 `allowlist`
+- `preflight_enabled`：是否处理 OPTIONS 预检
+- `allow_methods`、`allow_headers`：预检响应；`allow_headers=["*"]` 表示回显 `Access-Control-Request-Headers`
+- `expose_headers`：实际响应允许 JS 读取的响应头
+- `max_age`：预检缓存秒数
+- `record_preflight`：是否把预检写入捕获日志，默认关闭
+- `allow_private_network`：是否响应 Private Network Access 预检，默认关闭
+- `echo_request_headers`：捕获响应 JSON 是否回显请求头；关闭后只保留 method/path/server_port，完整头仍写入日志数据库
+
+风险提示：`echo` + `allow_credentials` 等价于允许任意来源携带凭据访问接收器；如果接收器可从公网访问，建议使用 `allowlist` + 精确 Origin，并限制 `echo_request_headers`（避免响应把 Cookie 回传给页面）。管理面始终不应开启 CORS。
 
 ## Tag 规则
 
@@ -455,7 +489,7 @@ WantedBy=multi-user.target
 python3 -m unittest discover -s tests -v
 ```
 
-共 46 项，覆盖：响应契约与字段顺序、响应标记/message 与日志保留/采集上限运行时配置、tag 三种来源、客户端 IP / 可信代理、chunked / body 截断、TCP/gopher 原始回连、旧 JSON 迁移、认证与 CSRF、Token 生命周期 / 过期 / tag 范围、组合过滤、transport 过滤、IP CIDR、时间范围、分页、统计、导出、日志与审计、系统信息、多管理员生命周期、会话失效、来源/远程 IP 审计。
+共 52 项，覆盖：CORS 预检与 Origin/Credentials 校验、响应契约与字段顺序、响应标记/message 与日志保留/采集上限运行时配置、tag 三种来源、客户端 IP / 可信代理、chunked / body 截断、TCP/gopher 原始回连、旧 JSON 迁移、认证与 CSRF、Token 生命周期 / 过期 / tag 范围、组合过滤、transport 过滤、IP CIDR、时间范围、分页、统计、导出、日志与审计、系统信息、多管理员生命周期、会话失效、来源/远程 IP 审计。
 
 ## 目录结构
 

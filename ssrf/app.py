@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import csv
 import hmac
 import io
@@ -42,12 +43,30 @@ MAX_ADMIN_JSON_BYTES = 1024 * 1024
 EXPORT_LIMIT = 50000
 MAX_RETENTION_DAYS = 3650
 MAX_CAPTURE_BYTES = 10 * 1024 * 1024
+DEFAULT_CORS_SETTINGS = {
+    "enabled": True,
+    "origin_mode": "wildcard",
+    "allow_origins": [],
+    "allow_credentials": False,
+    "preflight_enabled": False,
+    "allow_methods": ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    "allow_headers": ["*"],
+    "expose_headers": ["X-SSRF-Response-Marker", "X-SSRF-Message"],
+    "max_age": 600,
+    "record_preflight": False,
+    "allow_private_network": False,
+    "echo_request_headers": True,
+}
+CORS_ORIGIN_MODES = ("wildcard", "echo", "allowlist")
+CORS_METHOD_PATTERN = re.compile(r"^[A-Za-z!#$%&'*+.^_`|~-]+$")
+CORS_HEADER_PATTERN = re.compile(r"^[A-Za-z0-9!#$%&'*+.^_`|~-]+$")
 SETTING_KEYS = (
     "response_tag",
     "response_message",
     "retention_days",
     "max_body_bytes",
     "max_headers_bytes",
+    "cors",
 )
 ID_PATTERN = re.compile(r"^\d+$")
 TOKEN_ID_PATTERN = re.compile(r"^/api/admin/tokens/(\d+)(?:/revoke)?$")
@@ -214,6 +233,7 @@ class Application:
         self.max_headers_bytes = self._load_int_setting(
             "max_headers_bytes", config.max_headers_bytes, 1024, MAX_CAPTURE_BYTES
         )
+        self._cors = self._load_cors_settings()
         self.secret = auth.load_or_create_secret(config.secret_path, config.secret_key)
         self.throttle = auth.LoginThrottle(
             config.login_max_attempts, config.login_window_seconds
@@ -296,6 +316,168 @@ class Application:
             raise ValueError(f"{name} must be between {minimum} and {maximum}")
         return number
 
+    @staticmethod
+    def _normalize_origin(value: str) -> str:
+        return str(value or "").strip().rstrip("/")
+
+    @classmethod
+    def _validate_origin(cls, value: str) -> str:
+        origin = cls._normalize_origin(value)
+        parsed = urllib.parse.urlsplit(origin)
+        if (
+            parsed.scheme not in {"http", "https"}
+            or not parsed.netloc
+            or parsed.path not in {"", "/"}
+            or parsed.query
+            or parsed.fragment
+        ):
+            raise ValueError(f"invalid CORS origin: {value!r}")
+        return origin
+
+    def _validate_cors_settings(
+        self, value: object, *, base: Optional[Dict[str, Any]] = None
+    ) -> Dict[str, Any]:
+        if not isinstance(value, dict):
+            raise ValueError("cors must be an object")
+        candidate = copy.deepcopy(base if base is not None else DEFAULT_CORS_SETTINGS)
+        unknown = set(value) - set(DEFAULT_CORS_SETTINGS)
+        if unknown:
+            raise ValueError("unknown cors setting: " + ", ".join(sorted(unknown)))
+        candidate.update(value)
+        for key in (
+            "enabled",
+            "allow_credentials",
+            "preflight_enabled",
+            "record_preflight",
+            "allow_private_network",
+            "echo_request_headers",
+        ):
+            if not isinstance(candidate.get(key), bool):
+                raise ValueError(f"cors.{key} must be a boolean")
+        mode = candidate.get("origin_mode")
+        if mode not in CORS_ORIGIN_MODES:
+            raise ValueError("cors.origin_mode must be wildcard, echo or allowlist")
+        if candidate["allow_credentials"] and mode == "wildcard":
+            raise ValueError("cors.allow_credentials cannot be used with origin_mode=wildcard")
+        origins = candidate.get("allow_origins")
+        if not isinstance(origins, list):
+            raise ValueError("cors.allow_origins must be a list")
+        candidate["allow_origins"] = [self._validate_origin(origin) for origin in origins]
+        if mode == "allowlist" and not candidate["allow_origins"]:
+            raise ValueError("cors.allowlist mode requires allow_origins")
+        methods = candidate.get("allow_methods")
+        if not isinstance(methods, list) or not methods:
+            raise ValueError("cors.allow_methods must be a non-empty list")
+        normalized_methods = []
+        for method in methods:
+            token = str(method).strip().upper()
+            if not token or not CORS_METHOD_PATTERN.fullmatch(token):
+                raise ValueError(f"invalid CORS method: {method!r}")
+            if token not in normalized_methods:
+                normalized_methods.append(token)
+        candidate["allow_methods"] = normalized_methods
+        headers = candidate.get("allow_headers")
+        if not isinstance(headers, list) or not headers:
+            raise ValueError("cors.allow_headers must be a non-empty list")
+        normalized_headers = []
+        for header in headers:
+            name = str(header).strip()
+            if name == "*":
+                normalized_headers.append("*")
+            elif CORS_HEADER_PATTERN.fullmatch(name):
+                normalized_headers.append(name)
+            else:
+                raise ValueError(f"invalid CORS header: {header!r}")
+        candidate["allow_headers"] = normalized_headers
+        expose = candidate.get("expose_headers")
+        if not isinstance(expose, list):
+            raise ValueError("cors.expose_headers must be a list")
+        normalized_expose = []
+        for header in expose:
+            name = str(header).strip()
+            if not CORS_HEADER_PATTERN.fullmatch(name):
+                raise ValueError(f"invalid CORS expose header: {header!r}")
+            normalized_expose.append(name)
+        candidate["expose_headers"] = normalized_expose
+        try:
+            max_age = int(candidate.get("max_age"))
+        except (TypeError, ValueError) as exc:
+            raise ValueError("cors.max_age must be an integer") from exc
+        if max_age < 0 or max_age > 86400:
+            raise ValueError("cors.max_age must be between 0 and 86400")
+        candidate["max_age"] = max_age
+        return candidate
+
+    def _load_cors_settings(self) -> Dict[str, Any]:
+        stored = self.db.get_setting("cors")
+        if stored is None:
+            return copy.deepcopy(DEFAULT_CORS_SETTINGS)
+        try:
+            return self._validate_cors_settings(json.loads(stored))
+        except Exception as exc:
+            self.logger.warning(
+                "stored cors settings are invalid, falling back to defaults",
+                extra={"error": str(exc)},
+            )
+            return copy.deepcopy(DEFAULT_CORS_SETTINGS)
+
+    def cors_settings(self) -> Dict[str, Any]:
+        return copy.deepcopy(self._cors)
+
+    def cors_headers_for(
+        self,
+        origin: Optional[str],
+        headers: Sequence[Sequence[str]],
+        *,
+        preflight: bool,
+    ) -> List[Tuple[str, str]]:
+        config = self._cors
+        if not config.get("enabled"):
+            return []
+        origin = self._normalize_origin(origin or "")
+        mode = config.get("origin_mode")
+        allow_origin: Optional[str] = None
+        if mode == "wildcard" and not config.get("allow_credentials"):
+            allow_origin = "*"
+        elif origin:
+            if mode == "echo":
+                allow_origin = origin
+            elif mode == "allowlist" and origin in config.get("allow_origins", []):
+                allow_origin = origin
+        if not allow_origin:
+            return []
+        result: List[Tuple[str, str]] = [("Access-Control-Allow-Origin", allow_origin)]
+        if config.get("allow_credentials"):
+            result.append(("Access-Control-Allow-Credentials", "true"))
+        if config.get("expose_headers"):
+            result.append(
+                ("Access-Control-Expose-Headers", ", ".join(config["expose_headers"]))
+            )
+        vary_values = []
+        if mode != "wildcard":
+            vary_values.append("Origin")
+        if preflight:
+            result.append(
+                ("Access-Control-Allow-Methods", ", ".join(config["allow_methods"]))
+            )
+            requested_headers = util.header_first(headers, "access-control-request-headers")
+            allowed_headers = config.get("allow_headers", [])
+            if "*" in allowed_headers:
+                if requested_headers:
+                    result.append(("Access-Control-Allow-Headers", requested_headers))
+                    vary_values.append("Access-Control-Request-Headers")
+            else:
+                result.append(("Access-Control-Allow-Headers", ", ".join(allowed_headers)))
+            result.append(("Access-Control-Max-Age", str(config.get("max_age", 0))))
+            vary_values.append("Access-Control-Request-Method")
+            if config.get("allow_private_network") and util.header_first(
+                headers, "access-control-request-private-network"
+            ):
+                result.append(("Access-Control-Allow-Private-Network", "true"))
+        if vary_values:
+            result.append(("Vary", ", ".join(dict.fromkeys(vary_values))))
+        return result
+
     def settings_snapshot(self) -> Dict[str, Any]:
         values = {
             "response_tag": self._response_contract[0],
@@ -303,6 +485,7 @@ class Application:
             "retention_days": self.retention_days,
             "max_body_bytes": self.max_body_bytes,
             "max_headers_bytes": self.max_headers_bytes,
+            "cors": copy.deepcopy(self._cors),
         }
         defaults = {
             "response_tag": self._default_response_contract[0],
@@ -310,6 +493,7 @@ class Application:
             "retention_days": self.config.retention_days,
             "max_body_bytes": self.config.max_body_bytes,
             "max_headers_bytes": self.config.max_headers_bytes,
+            "cors": copy.deepcopy(DEFAULT_CORS_SETTINGS),
         }
         custom = {key: self.db.get_setting(key) is not None for key in SETTING_KEYS}
         return {
@@ -329,6 +513,7 @@ class Application:
         retention_days: Optional[object] = None,
         max_body_bytes: Optional[object] = None,
         max_headers_bytes: Optional[object] = None,
+        cors: Optional[object] = None,
     ) -> Dict[str, Any]:
         current_tag, current_message = self._response_contract
         tag = (
@@ -372,10 +557,18 @@ class Application:
             self.db.set_setting("max_body_bytes", str(body_limit), actor)
         if max_headers_bytes is not None:
             self.db.set_setting("max_headers_bytes", str(header_limit), actor)
+        cors_value = (
+            copy.deepcopy(self._cors)
+            if cors is None
+            else self._validate_cors_settings(cors, base=self._cors)
+        )
+        if cors is not None:
+            self.db.set_setting("cors", json.dumps(cors_value, ensure_ascii=False), actor)
         self._response_contract = (tag, message)
         self.retention_days = retention
         self.max_body_bytes = body_limit
         self.max_headers_bytes = header_limit
+        self._cors = cors_value
         return self.settings_snapshot()
 
     def reset_settings(self, actor: str = "system") -> Dict[str, Any]:
@@ -385,6 +578,7 @@ class Application:
         self.retention_days = self.config.retention_days
         self.max_body_bytes = self.config.max_body_bytes
         self.max_headers_bytes = self.config.max_headers_bytes
+        self._cors = copy.deepcopy(DEFAULT_CORS_SETTINGS)
         return self.settings_snapshot()
 
     # ------------------------------------------------------------------
@@ -876,7 +1070,7 @@ class SSRFRequestHandler(BaseHTTPRequestHandler):
                 headers.append(("Cache-Control", cache_control))
         else:
             contract = getattr(self, "_capture_contract", None) or self.app.response_contract()
-            headers.append(("Access-Control-Allow-Origin", "*"))
+            headers.extend(getattr(self, "_cors_headers", []))
             headers.append(("Cache-Control", "no-store"))
             headers.append(("X-SSRF-Response-Marker", contract[0]))
             headers.append(("X-SSRF-Message", contract[1]))
@@ -1041,6 +1235,8 @@ class SSRFRequestHandler(BaseHTTPRequestHandler):
     def _dispatch(self, method: str) -> None:
         self._response_started = False
         self._remote_ip = str(self.client_address[0])
+        self._cors_headers = []
+        self._preflight = False
         self._is_https = self._detect_https()
         self._mode = "control"
         self._capture_contract = None
@@ -1085,6 +1281,29 @@ class SSRFRequestHandler(BaseHTTPRequestHandler):
         self._capture_contract = self.app.response_contract()
         remote_ip = self._remote_ip
         headers_all = self._raw_headers()
+        origin = util.header_first(headers_all, "origin")
+        requested_method = util.header_first(headers_all, "access-control-request-method")
+        is_preflight = (
+            method == "OPTIONS" and bool(origin) and bool(requested_method)
+        )
+        cors_config = self.app._cors
+        if is_preflight and cors_config.get("enabled") and cors_config.get("preflight_enabled"):
+            self._cors_headers = self.app.cors_headers_for(
+                origin, headers_all, preflight=True
+            )
+            if not cors_config.get("record_preflight"):
+                self._send_bytes(
+                    204,
+                    b"",
+                    "text/plain; charset=utf-8",
+                    write_body=False,
+                )
+                return
+            self._preflight = True
+        else:
+            self._cors_headers = self.app.cors_headers_for(
+                origin, headers_all, preflight=False
+            )
         client_ip, forwarded_for = util.resolve_client_ip(
             remote_ip,
             headers_all,
@@ -1155,13 +1374,22 @@ class SSRFRequestHandler(BaseHTTPRequestHandler):
                 "tag": tag,
             },
         )
+        if self._preflight:
+            self._send_bytes(
+                204,
+                b"",
+                "text/plain; charset=utf-8",
+                write_body=False,
+            )
+            return
         headers_dict = util.headers_as_dict(headers_all)
         request_info = {
             "method": method,
             "path": path,
             "server_port": server_port,
         }
-        request_info.update(headers_dict)
+        if self.app._cors.get("echo_request_headers", True):
+            request_info.update(headers_dict)
         payload = {
             "response-marker": self._capture_contract[0],
             "message": self._capture_contract[1],
